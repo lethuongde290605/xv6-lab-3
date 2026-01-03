@@ -256,7 +256,7 @@ create(char *path, short type, short major, short minor)
   if((ip = dirlookup(dp, name, 0)) != 0){
     iunlockput(dp);
     ilock(ip);
-    if(type == T_FILE && (ip->type == T_FILE || ip->type == T_DEVICE))
+    if((type == T_FILE && (ip->type == T_FILE || ip->type == T_DEVICE)) || (type == T_SYMLINK && ip->type == T_SYMLINK))
       return ip;
     iunlockput(ip);
     return 0;
@@ -333,6 +333,28 @@ sys_open(void)
       end_op();
       return -1;
     }
+  }
+
+  int count = 10; // Maximum number of symlink dereferences
+  while (ip->type == T_SYMLINK && !(omode & O_NOFOLLOW) && count)
+  {
+    if(readi(ip, 0, (uint64)path, 0, ip->size) != ip->size){
+        iunlockput(ip);
+        end_op();
+        return -1;
+    }
+    iunlockput(ip);
+    if((ip = namei(path)) == 0){
+      end_op();
+      return -1;
+    }
+    ilock(ip);
+    count--;
+  }
+  if(!count){
+    iunlockput(ip);
+    end_op();
+    return -1;
   }
 
   if(ip->type == T_DEVICE && (ip->major < 0 || ip->major >= NDEV)){
@@ -501,5 +523,32 @@ sys_pipe(void)
     fileclose(wf);
     return -1;
   }
+  return 0;
+}
+
+uint64
+sys_symlink(void)
+{
+  char new[MAXPATH], old[MAXPATH];
+  struct inode *dp;
+
+  if(argstr(0, old, MAXPATH) < 0 || argstr(1, new, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+  dp = create(new,T_SYMLINK,0,0);
+  if(dp == 0){
+    end_op();
+    return -1;
+  }
+
+  if(writei(dp, 0, (uint64)old, 0, MAXPATH) != MAXPATH){
+    iunlockput(dp);
+    end_op();
+    return -1;
+  }
+
+  iunlockput(dp);
+  end_op();
   return 0;
 }
